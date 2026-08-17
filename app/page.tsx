@@ -1,5 +1,5 @@
-import React from 'react';
-import PokemonList from './components/PokemonList';
+import React from "react";
+import PokemonList from "./components/PokemonList";
 
 export default function Home() {
   return (
