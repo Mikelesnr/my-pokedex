@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     };
 
     return NextResponse.json(result);
-  } catch (error) {
+  } catch {
     return NextResponse.json({ error: 'Pokemon not found. Please check the spelling or try another one.' }, { status: 500 });
   }
 }
