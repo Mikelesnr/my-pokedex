@@ -1,0 +1,25 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+model Pokemon {
+  id          Int      @id @default(autoincrement())
+  pokeapiId   Int?     @unique
+  name        String   @unique
+  height      Float
+  weight      Float
+  abilities   String[]
+  types       String[]
+  imageUrl    String
+  habitat     String?
+  lore        String?
+  speechText  String?
+  createdAt   DateTime @default(now())
+}

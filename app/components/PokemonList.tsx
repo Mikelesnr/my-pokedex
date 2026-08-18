@@ -1,107 +1,117 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
-import PokemonCard from './PokemonCard';
+import React, { useState, useEffect } from "react";
+import PokemonCard from "./PokemonCard";
+import CameraModal from "./CameraModal";
 
-interface Pokemon {
-  id: number;
-  name: string;
-  height: number;
-  weight: number;
-  abilities: string[];
-  sprites: Record<string, string | null>;
-  types: Array<{ type: { name: string; url?: string } }>;
-  forms: string[];
-  imageUrl: string;
-}
-
-const PokemonList: React.FC = () => {
-  const [pokemonName, setPokemonName] = useState('');
+export default function PokemonList() {
+  const [pokemonName, setPokemonName] = useState("");
+  const [allNames, setAllNames] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [allPokemonNames, setAllPokemonNames] = useState<string[]>([]);
-  const [pokemon, setPokemon] = useState<Pokemon | null>(null);
+  const [pokemon, setPokemon] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Function to fetch Pokémon names
-  const fetchPokemonNames = async () => {
-    try {
-      const response = await fetch(`https://pokeapi.co/api/v2/pokemon?limit=1000`);
-      const data = await response.json();
-      const names = data.results.map((result: { name: string }) => result.name);
-      setAllPokemonNames(names);
-    } catch (error) {
-      console.error("Failed to fetch Pokémon names:", error);
-    }
-  };
+  const [showCamera, setShowCamera] = useState(false);
 
   useEffect(() => {
-    fetchPokemonNames(); // Fetch Pokémon names when the component mounts
+    fetch("https://pokeapi.co/api/v2/pokemon?limit=1000")
+      .then((res) => res.json())
+      .then((data) => setAllNames(data.results.map((r: any) => r.name)))
+      .catch(() => {});
   }, []);
 
-  const handleSearch = async () => {
+  const executeFetch = async (payload: object) => {
+    setLoading(true);
+    setError(null);
     try {
-      const response = await fetch(`/api/pokemon?name=${pokemonName}`);
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error);
-      }
-      const result = await response.json();
-      setPokemon(result);
-      setError(null); // Clear error message if search is successful
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'An error occurred';
-      setError(message); // Display error message
-      setPokemon(null); // Clear previous result if search fails
+      const res = await fetch("/api/pokemon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Search failed");
+      setPokemon(data);
+    } catch (err: any) {
+      setError(err.message);
+      setPokemon(null);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setPokemonName(value);
-    if (value) {
-      const filteredSuggestions = allPokemonNames.filter((name) => 
-        name.toLowerCase().includes(value.toLowerCase())
-      );
-      setSuggestions(filteredSuggestions);
-    } else {
-      setSuggestions([]);
-    }
+  const handleSearch = () => {
+    if (pokemonName) executeFetch({ action: "search", pokemonName });
+  };
+
+  const handleCameraCapture = (imageBase64: string, mimeType: string) => {
+    setShowCamera(false);
+    executeFetch({ action: "identify", imageBase64, mimeType });
   };
 
   return (
-    <div className="w-full max-w-md mx-auto bg-white shadow-lg rounded-lg p-4">
-      <div className="flex items-center mb-4">
-        <input 
-          type="text" 
+    <div className="w-full max-w-md mx-auto flex flex-col items-center">
+      <div className="w-full flex gap-2 mb-2">
+        <input
+          type="text"
           value={pokemonName}
-          onChange={handleInputChange}
-          className="flex-grow p-2 border border-gray-300 rounded-l-md text-gray-800"
-          placeholder="Enter Pokemon Name"
+          onChange={(e) => {
+            setPokemonName(e.target.value);
+            setSuggestions(
+              e.target.value
+                ? allNames.filter((n) =>
+                    n.includes(e.target.value.toLowerCase()),
+                  )
+                : [],
+            );
+          }}
+          placeholder="Enter Pokémon Name"
+          className="flex-grow p-2 border rounded-lg text-gray-800"
         />
-        <button 
+        <button
           onClick={handleSearch}
-          className="p-2 bg-blue-600 text-white rounded-r-md"
-        >
+          disabled={loading}
+          className="px-4 py-2 bg-blue-600 text-white font-bold rounded-lg">
           Search
         </button>
+        <button
+          onClick={() => setShowCamera(true)}
+          className="px-3 py-2 bg-red-600 text-white rounded-lg">
+          📷
+        </button>
       </div>
-      {error && <div className="text-red-500 text-center mb-4">{error}</div>}
+
       {suggestions.length > 0 && pokemonName && (
-        <ul className="bg-white border border-gray-300 rounded-lg max-h-40 overflow-y-auto shadow-md z-10">
-          {suggestions.map((suggestion) => (
-            <li 
-              key={suggestion} 
-              className="px-4 py-2 cursor-pointer hover:bg-gray-200 text-black"
-              onClick={() => setPokemonName(suggestion)}
-            >
-              {suggestion}
+        <ul className="w-full bg-white border rounded-lg max-h-36 overflow-y-auto mb-4 z-10 shadow">
+          {suggestions.slice(0, 5).map((s) => (
+            <li
+              key={s}
+              onClick={() => {
+                setPokemonName(s);
+                setSuggestions([]);
+              }}
+              className="p-2 hover:bg-gray-100 cursor-pointer text-gray-800 capitalize">
+              {s}
             </li>
           ))}
         </ul>
       )}
+
+      {error && <p className="text-red-500 mb-4">{error}</p>}
+      {loading && (
+        <p className="text-gray-500 mb-4 animate-pulse">
+          Querying Pokédex Database...
+        </p>
+      )}
       {pokemon && <PokemonCard pokemon={pokemon} />}
+
+      {showCamera && (
+        <CameraModal
+          onCapture={handleCameraCapture}
+          onClose={() => setShowCamera(false)}
+          isLoading={loading}
+        />
+      )}
     </div>
   );
-};
-
-export default PokemonList;
+}
