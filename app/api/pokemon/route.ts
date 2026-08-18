@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PrismaClient } from "@prisma/client";
 import { GoogleGenAI, Type } from "@google/genai";
-import { PokemonData } from "@/types";
 
 const prisma = new PrismaClient();
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
 
+const GITHUB_POKEBALL_ICON = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/poke-ball.png";
+
 export async function POST(req: NextRequest) {
   try {
-    const { action, pokemonName, imageBase64, mimeType } = await req.json();
+    const body = await req.json();
+    const { action, pokemonName, imageBase64, mimeType } = body;
 
-    // 1. CAMERA IDENTIFICATION (VISION PASS)
-    if (action === "identify") {
+    if (action === "identify" && imageBase64) {
       const visionResponse = await ai.models.generateContent({
         model: "gemini-2.5-flash",
         contents: [
@@ -31,63 +32,96 @@ export async function POST(req: NextRequest) {
       });
 
       const parsed = JSON.parse(visionResponse.text!);
-      return resolveAndRetrieve(parsed.name.toLowerCase());
+      return await resolveAndRetrieve(parsed.name.toLowerCase());
     }
 
-    // 2. TEXT SEARCH PASS
     if (action === "search" && pokemonName) {
-      return resolveAndRetrieve(pokemonName.toLowerCase().trim());
+      return await resolveAndRetrieve(pokemonName.toLowerCase().trim());
     }
 
-    return NextResponse.json({ error: "Invalid request action" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
   } catch (err: any) {
-    console.error("API Error:", err);
-    return NextResponse.json({ error: err.message || "Internal Server Error" }, { status: 500 });
+    console.error("API Route Error:", err);
+    return NextResponse.json(
+      { error: err.message || "An error occurred while processing the request." },
+      { status: 500 }
+    );
   }
 }
 
 async function resolveAndRetrieve(name: string) {
-  // A. Check Supabase DB via Prisma
-  const dbRecord = await prisma.pokemon.findFirst({
-    where: { name: { equals: name, mode: "insensitive" } },
-  });
+  const cleanName = name.toLowerCase().trim();
 
-  if (dbRecord) {
-    return NextResponse.json(dbRecord);
+  // A. Check Supabase DB via Prisma
+  try {
+    const dbRecord = await prisma.pokemon.findFirst({
+      where: { name: { equals: cleanName, mode: "insensitive" } },
+    });
+
+    if (dbRecord) {
+      return NextResponse.json(dbRecord);
+    }
+  } catch (e) {
+    console.warn("Database lookup failed, proceeding to fetch/generate:", e);
   }
 
-  // B. Try PokéAPI
+  // B. Try PokéAPI First (GitHub Official Artwork Preferred)
   try {
-    const pokeRes = await fetch(`https://pokeapi.co/api/v2/pokemon/${name}`);
+    const pokeRes = await fetch(`https://pokeapi.co/api/v2/pokemon/${cleanName}`);
     if (pokeRes.ok) {
       const p = await pokeRes.json();
-      const formattedData: Omit<PokemonData, "id"> = {
-        name: p.name,
-        height: p.height,
-        weight: p.weight,
-        abilities: p.abilities.map((a: any) => a.ability.name),
-        types: p.types.map((t: any) => t.type.name),
-        imageUrl: p.sprites.other?.["official-artwork"]?.front_default || p.sprites.front_default,
-        habitat: "Known throughout various regions in the Pokémon world.",
-        lore: `A wild ${p.name} appears in various ecosystems suited to its elemental affinity.`,
-        speechText: `This is ${p.name}. It is a ${p.types.map((t: any) => t.type.name).join(" and ")} type Pokémon.`,
-      };
+
+      const githubOfficialArtwork =
+        p.sprites.other?.["official-artwork"]?.front_default ||
+        p.sprites.front_default ||
+        GITHUB_POKEBALL_ICON;
+
+      let region = "Kanto";
+      let funFact = `This Pokémon exhibits unique characteristics when encountered in the wild.`;
+
+      try {
+        const speciesRes = await fetch(p.species.url);
+        if (speciesRes.ok) {
+          const speciesData = await speciesRes.json();
+          region = speciesData.generation?.name?.replace("generation-", "Generation ") || "a mysterious region";
+          const englishFlavor = speciesData.flavor_text_entries?.find((f: any) => f.language.name === "en");
+          if (englishFlavor) {
+            funFact = englishFlavor.flavor_text.replace(/[\n\f]/g, " ");
+          }
+        }
+      } catch (e) {
+        console.warn("Species lookup skipped");
+      }
+
+      const typesList = p.types.map((t: any) => t.type.name).join(" and ");
+      const animatedSpeech = `BZZZT! Pokédex entry for ${p.name}! A ${typesList} type Pokémon, originally discovered in ${region}. Fun Fact! ${funFact}`;
 
       const saved = await prisma.pokemon.create({
-        data: { ...formattedData, pokeapiId: p.id },
+        data: {
+          pokeapiId: p.id,
+          name: p.name,
+          height: p.height,
+          weight: p.weight,
+          abilities: p.abilities.map((a: any) => a.ability.name),
+          types: p.types.map((t: any) => t.type.name),
+          imageUrl: githubOfficialArtwork,
+          habitat: `First discovered in ${region}.`,
+          lore: funFact,
+          speechText: animatedSpeech,
+        },
       });
       return NextResponse.json(saved);
     }
   } catch (err) {
-    console.warn("PokéAPI miss, falling back to Gemini generation...");
+    console.warn("PokéAPI miss or DB save failure, switching to Gemini fallback...");
   }
 
-  // C. Gemini Direct Fallback & Supabase Push
+  // C. Gemini Fallback
   const fallbackResponse = await ai.models.generateContent({
     model: "gemini-2.5-flash",
     contents: [
       {
-        text: `Generate a complete Pokédex entry for the Pokémon named "${name}". Return structured JSON with height (in decimetres), weight (in hectograms), abilities, types, habitat details, species lore, and a concise 2-sentence speech script. Provide a reliable public artwork PNG URL if available.`,
+        text: `Generate an energetic Pokédex entry for "${cleanName}". Include region, elemental types, a fun lore fact, and a speechText field formatted like an animated Pokédex readout starting with "BZZZT!".`,
       },
     ],
     config: {
@@ -100,27 +134,26 @@ async function resolveAndRetrieve(name: string) {
           weight: { type: Type.NUMBER },
           abilities: { type: Type.ARRAY, items: { type: Type.STRING } },
           types: { type: Type.ARRAY, items: { type: Type.STRING } },
-          imageUrl: { type: Type.STRING },
           habitat: { type: Type.STRING },
           lore: { type: Type.STRING },
           speechText: { type: Type.STRING },
         },
-        required: ["name", "height", "weight", "abilities", "types", "imageUrl", "habitat", "lore", "speechText"],
+        required: ["name", "height", "weight", "abilities", "types", "habitat", "lore", "speechText"],
       },
     },
   });
 
   const generated = JSON.parse(fallbackResponse.text!);
-  const fallbackArtwork = generated.imageUrl || "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/poke-ball.png";
+  const geminiFallbackImage = `https://img.pokemondb.net/artwork/large/${cleanName}.jpg`;
 
   const newDbEntry = await prisma.pokemon.create({
     data: {
-      name: generated.name.toLowerCase(),
+      name: cleanName,
       height: generated.height || 10,
       weight: generated.weight || 100,
       abilities: generated.abilities || ["Unknown"],
       types: generated.types || ["Unknown"],
-      imageUrl: fallbackArtwork,
+      imageUrl: geminiFallbackImage,
       habitat: generated.habitat,
       lore: generated.lore,
       speechText: generated.speechText,
